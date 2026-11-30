@@ -1,9 +1,9 @@
 "use client";
 
-import { useEffect, useRef } from "react";
+import { useEffect } from "react";
 import Link from "next/link";
 import { useSession } from "@/lib/useSession";
-import { useDrillScores, type DrillScoreDoc } from "@/lib/drillData";
+import { myDrillDoc, rememberDrillWrite, type DrillScoreDoc } from "@/lib/drillData";
 import { upsertDrillScore, type DrillPatch } from "@/lib/drillWrites";
 import { nowISO } from "@/lib/dates";
 
@@ -44,23 +44,32 @@ function toWrite(patch: Record<string, unknown>, current: DrillScoreDoc | undefi
 export default function DrillPage() {
   const { session } = useSession();
   const me = session?.id ?? "";
-  const { scores } = useDrillScores();
-  // Latest doc without re-binding the listener on every snapshot.
-  const currentRef = useRef<DrillScoreDoc | undefined>(undefined);
-  useEffect(() => {
-    currentRef.current = scores.get(me);
-  }, [scores, me]);
 
   useEffect(() => {
     if (!me) return;
+    // Best-of compares against the member's own doc: read once per session
+    // (no listener), then kept current in memory after every write. Messages
+    // are handled in order so two quick bests never race each other.
+    let chain: Promise<unknown> = Promise.resolve();
     const onMessage = (e: MessageEvent) => {
       // Only our own origin, only our frame's declared member, only when it is the session's.
       if (e.origin !== window.location.origin) return;
       if (!isBridge(e.data) || e.data.memberId !== me) return;
-      const patch = toWrite(e.data.patch, currentRef.current);
-      if (Object.keys(patch).length === 0) return;
-      const now = nowISO();
-      upsertDrillScore(me, { ...patch, lastActive: now, updatedAt: now }).catch((err: unknown) => console.warn("[drill] write failed", err));
+      const raw = e.data.patch;
+      chain = chain.then(async () => {
+        const current: DrillScoreDoc | undefined = await myDrillDoc(me);
+        const patch = toWrite(raw, current);
+        if (Object.keys(patch).length === 0) return;
+        const now = nowISO();
+        const { examAttempts, ...rest } = patch;
+        await upsertDrillScore(me, { ...patch, lastActive: now, updatedAt: now });
+        rememberDrillWrite(me, {
+          ...rest,
+          lastActive: now,
+          updatedAt: now,
+          ...(examAttempts ? { examAttempts: (current?.examAttempts ?? 0) + examAttempts } : {}),
+        });
+      }).catch((err: unknown) => console.warn("[drill] write failed", err));
     };
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);

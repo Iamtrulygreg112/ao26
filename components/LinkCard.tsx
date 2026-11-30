@@ -1,8 +1,8 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { useSignalData } from "@/lib/signalData";
-import { isActiveRequest, isLinked, useLinkedAccount, useLinkRequest, useLinkRequests } from "@/lib/linkData";
+import { useBotStatus } from "@/lib/signalData";
+import { isActiveRequest, isLinked, useLinkedAccount, useLinkRequests } from "@/lib/linkData";
 import { requestLink } from "@/lib/linkWrites";
 import { errorText } from "@/lib/writes";
 import { formatDateTime } from "@/lib/dates";
@@ -92,9 +92,11 @@ export default function LinkCard({ memberId }: { memberId: string }) {
       ? newest.id
       : null;
   const requestId = createdId ?? attachId;
-  const { request, error: requestError } = useLinkRequest(requestId);
+  // From the member's request list (a request is always for this member, so it
+  // is in there). undefined = not seen yet, which shows "Starting…".
+  const request = requestId ? requests.find((r) => r.id === requestId) : null;
 
-  const { status: bot, loaded: botLoaded } = useSignalData();
+  const { status: bot, loaded: botLoaded } = useBotStatus();
   const lastSeenMs = bot ? new Date(bot.lastSeen).getTime() : NaN;
   const online = Number.isFinite(lastSeenMs) && now - lastSeenMs < OFFLINE_AFTER_MS;
   const offlineNote = botLoaded && !online ? <p className="text-sm text-danger">{OFFLINE_TEXT}</p> : null;
@@ -142,11 +144,11 @@ export default function LinkCard({ memberId }: { memberId: string }) {
 
   // ---- Request in flight ------------------------------------------------------
 
-  // The listener on the request doc failed: say so, rather than spinning forever.
-  if (requestError) {
+  // The requests listener failed: say so, rather than spinning forever.
+  if (requestsError && requestId && request === undefined) {
     return (
       <div className={`${frame} space-y-3`}>
-        <p className="text-sm text-danger">{requestError}</p>
+        <p className="text-sm text-danger">{requestsError}</p>
         <PrimaryButton onClick={start} disabled={!online || !!active}>Try again</PrimaryButton>
         {offlineNote}
         {errors}

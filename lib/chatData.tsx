@@ -1,23 +1,24 @@
 "use client";
 
-// Live chat data: the message pages for one group, plus the per-message
-// like_requests subscription that only the open ReactSheet mounts.
-// Nothing here is global — each page/sheet opens and closes its own listeners.
+// Live chat data: one open thread's messages, plus the per-message
+// like_requests listener that only an open ReactSheet mounts. Nothing here is
+// global — each thread/sheet holds its listener only while it is open.
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import {
   collection,
-  getDocs,
   limit,
-  onSnapshot,
   orderBy,
   query,
+  startAfter,
   where,
   type QueryDocumentSnapshot,
   type DocumentData,
 } from "firebase/firestore";
 import { db } from "./firebase";
-import { useSignalData, type SignalGroupRow, type WithId } from "./signalData";
+import { useLive, type Start } from "./live";
+import { meteredGetDocs, meteredQuery } from "./readMeter";
+import { useSignalGroups, type SignalGroupRow, type WithId } from "./signalData";
 
 // ---- Firestore contract (written by the bot) --------------------------------
 
@@ -77,7 +78,7 @@ const PAGE = 50;
 
 /** Enabled groups newest-activity first (shared chats), and the owner-only rest. */
 export function useGroups(): { shared: SignalGroupRow[]; ownerOnly: SignalGroupRow[]; loaded: boolean; error: string | null } {
-  const { groups, loaded, error } = useSignalData();
+  const { groups, loaded, error } = useSignalGroups();
   return useMemo(() => {
     const byRecent = (a: SignalGroupRow, b: SignalGroupRow) => (b.lastMessageAt ?? "").localeCompare(a.lastMessageAt ?? "");
     return {
@@ -91,124 +92,164 @@ export function useGroups(): { shared: SignalGroupRow[]; ownerOnly: SignalGroupR
 
 // ---- One chat, paged ------------------------------------------------------------
 //
-// Page 0 is live and open-ended: every message at or after the oldest of the
-// first 50 (so new messages append and reactions on recent ones update).
-// Older pages are live too, but bounded: "the 50 before ts X". Each page is its
-// own listener; they are merged, de-duplicated and sorted oldest → newest.
+// ONE live listener per open thread: the newest 50 (where groupDocId ==,
+// orderBy ts desc, limit 50), shared through lib/live so a remount or Strict
+// Mode never re-subscribes, torn down when the thread closes. A message that
+// slides out of the 50 (a newer one arrived) stays on screen, just no longer
+// live. "Load older" is a ONE-SHOT getDocs (startAfter the oldest seen, limit
+// 50), never a listener, capped at MAX_PAGES pages in total per open thread.
+
+export const MAX_PAGES = 10;
 
 export type Chat = {
   messages: ChatMessageRow[];
   loaded: boolean;
   error: string | null;
   hasMore: boolean;
+  /** True when "load older" stopped at MAX_PAGES, not at the start of the chat. */
+  capped: boolean;
   loadingOlder: boolean;
   loadOlder: () => void;
 };
 
-function rowsOf(docs: QueryDocumentSnapshot<DocumentData>[]): ChatMessageRow[] {
-  return docs.map((d) => ({ ...(d.data() as ChatMessageDoc), id: d.id }));
+type Window = {
+  /** Every message the listener has delivered while open (live ones current). */
+  rows: ChatMessageRow[];
+  /** The oldest delivered doc — the cursor for the first "load older". */
+  oldest: QueryDocumentSnapshot<DocumentData> | null;
+  /** The first snapshot was a full page, so older messages may exist. */
+  full: boolean;
+};
+
+function rowOf(d: QueryDocumentSnapshot<DocumentData>): ChatMessageRow {
+  return { ...(d.data() as ChatMessageDoc), id: d.id };
 }
 
+function startWindow(col: string, groupDocId: string): Start<Window> {
+  return (set, fail) => {
+    const seen = new Map<string, ChatMessageRow>();
+    let oldest: QueryDocumentSnapshot<DocumentData> | null = null;
+    let full = false;
+    return meteredQuery(
+      col,
+      query(collection(db, col), where("groupDocId", "==", groupDocId), orderBy("ts", "desc"), limit(PAGE)),
+      (s) => {
+        // Any full page (a cache-served first snapshot may be partial).
+        if (s.size === PAGE) full = true;
+        for (const ch of s.docChanges()) {
+          // "removed" = slid out of the newest 50: keep showing it.
+          if (ch.type !== "removed") seen.set(ch.doc.id, rowOf(ch.doc));
+        }
+        for (const d of s.docs) {
+          if (!oldest || (d.data() as ChatMessageDoc).ts < (oldest.data() as ChatMessageDoc).ts) oldest = d;
+        }
+        set({ rows: [...seen.values()], oldest, full });
+      },
+      (e) => fail(e.message),
+    );
+  };
+}
+
+type Older = {
+  key: string;
+  rows: ChatMessageRow[];
+  cursor: QueryDocumentSnapshot<DocumentData> | null;
+  pages: number; // older pages fetched
+  more: boolean;
+};
+
 export function useChat(groupDocId: string, { owner = false }: { owner?: boolean } = {}): Chat {
-  const [pages, setPages] = useState<{ key: string; rows: ChatMessageRow[][]; loaded: boolean; hasMore: boolean } | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [loadingOlder, setLoadingOlder] = useState(false);
-  const unsubs = useRef<Array<() => void>>([]);
-  const key = `${owner ? "o" : "s"}:${groupDocId}`;
   const col = collectionFor(owner);
+  const key = `${col}:${groupDocId}`;
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const start = useMemo(() => startWindow(col, groupDocId), [key]);
+  const live = useLive<Window>(key, start);
+  const [older, setOlder] = useState<Older | null>(null);
+  const [olderError, setOlderError] = useState<string | null>(null);
+  const [loadingOlder, setLoadingOlder] = useState(false);
+  const inFlight = useRef(false);
 
-  useEffect(() => {
-    let cancelled = false;
-    const base = query(collection(db, col), where("groupDocId", "==", groupDocId), orderBy("ts", "desc"));
-    // First: which 50 are newest? Then listen open-endedly from the oldest of those.
-    getDocs(query(base, limit(PAGE)))
-      .then((first) => {
-        if (cancelled) return;
-        const anchorTs = first.size > 0 ? (first.docs[first.size - 1].data() as ChatMessageDoc).ts : 0;
-        const live = onSnapshot(
-          query(base, where("ts", ">=", anchorTs)),
-          (s) => {
-            setPages((prev) => {
-              const rows = prev && prev.key === key ? [...prev.rows] : [];
-              rows[0] = rowsOf(s.docs);
-              return { key, rows, loaded: true, hasMore: prev?.key === key ? prev.hasMore : first.size === PAGE };
-            });
-          },
-          (e) => setError(e.message),
-        );
-        unsubs.current.push(live);
-      })
-      .catch((e: Error) => setError(e.message));
-    return () => {
-      cancelled = true;
-      unsubs.current.forEach((u) => u());
-      unsubs.current = [];
-    };
-  }, [col, groupDocId, key]);
-
-  const current = pages?.key === key ? pages : null;
+  const mine = older?.key === key ? older : null;
+  const win = live.value;
 
   const messages = useMemo(() => {
-    if (!current) return [];
     const byId = new Map<string, ChatMessageRow>();
-    for (const page of current.rows) for (const m of page ?? []) byId.set(m.id, m);
+    for (const m of mine?.rows ?? []) byId.set(m.id, m);
+    for (const m of win?.rows ?? []) byId.set(m.id, m); // live wins
     return [...byId.values()].sort((a, b) => a.ts - b.ts);
-  }, [current]);
+  }, [mine, win]);
 
-  const oldestTs = messages.length > 0 ? messages[0].ts : null;
-  const hasMore = current?.hasMore ?? false;
+  const pagesUsed = 1 + (mine?.pages ?? 0);
+  const moreExists = mine ? mine.more : (win?.full ?? false);
+  const capped = moreExists && pagesUsed >= MAX_PAGES;
+  const hasMore = moreExists && !capped;
 
   const loadOlder = useCallback(() => {
-    if (!current || !hasMore || loadingOlder || oldestTs === null) return;
+    if (inFlight.current || !hasMore || !win) return;
+    const cursor = mine ? mine.cursor : win.oldest;
+    if (!cursor) return;
+    inFlight.current = true;
     setLoadingOlder(true);
-    const pageIndex = current.rows.length;
-    const q = query(collection(db, col), where("groupDocId", "==", groupDocId), where("ts", "<", oldestTs), orderBy("ts", "desc"), limit(PAGE));
-    let first = true;
-    const unsub = onSnapshot(
-      q,
-      (s) => {
-        // Decide hasMore now: state updaters run later, after `first` has flipped.
-        const more = first ? s.size === PAGE : null;
-        setPages((prev) => {
-          if (!prev || prev.key !== key) return prev;
-          const rows = [...prev.rows];
-          rows[pageIndex] = rowsOf(s.docs);
-          return { ...prev, rows, hasMore: more ?? prev.hasMore };
+    meteredGetDocs(
+      col,
+      query(collection(db, col), where("groupDocId", "==", groupDocId), orderBy("ts", "desc"), startAfter(cursor), limit(PAGE)),
+    )
+      .then((s) => {
+        setOlder((prev) => {
+          const base = prev?.key === key ? prev : { key, rows: [], cursor: null, pages: 0, more: true };
+          return {
+            key,
+            rows: [...base.rows, ...s.docs.map(rowOf)],
+            cursor: s.docs.length > 0 ? s.docs[s.docs.length - 1] : base.cursor,
+            pages: base.pages + 1,
+            more: s.size === PAGE,
+          };
         });
-        if (first) {
-          first = false;
-          setLoadingOlder(false);
-        }
-      },
-      (e) => {
-        setError(e.message);
+      })
+      .catch((e: Error) => setOlderError(e.message))
+      .finally(() => {
+        inFlight.current = false;
         setLoadingOlder(false);
-      },
-    );
-    unsubs.current.push(unsub);
-  }, [current, hasMore, loadingOlder, oldestTs, col, groupDocId, key]);
+      });
+  }, [hasMore, win, mine, col, groupDocId, key]);
 
-  return { messages, loaded: current?.loaded ?? false, error, hasMore, loadingOlder, loadOlder };
+  return {
+    messages,
+    loaded: win !== undefined,
+    error: live.error ?? olderError,
+    hasMore,
+    capped,
+    loadingOlder,
+    loadOlder,
+  };
 }
 
 // ---- Per-message (only while a ReactSheet is open) ----------------------------
 
-type Delivered<T> = { id: string; value: T; error: string | null };
-
-/** Every like_requests doc for one message, newest first. Single-field filter: no index needed. */
-export function useLikeRequestsFor(messageId: string): { requests: LikeRequestRow[]; loaded: boolean; error: string | null } {
-  const [state, setState] = useState<Delivered<LikeRequestRow[]> | null>(null);
-  useEffect(() => {
-    return onSnapshot(
+function startRequestsFor(messageId: string): Start<LikeRequestRow[]> {
+  return (set, fail) =>
+    meteredQuery(
+      "like_requests",
       query(collection(db, "like_requests"), where("messageId", "==", messageId)),
       (s) => {
         const rows = s.docs.map((d) => ({ ...(d.data() as LikeRequestDoc), id: d.id }));
         rows.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-        setState({ id: messageId, value: rows, error: null });
+        set(rows);
       },
-      (e) => setState({ id: messageId, value: [], error: e.message }),
+      (e) => fail(e.message),
     );
-  }, [messageId]);
-  const current = state?.id === messageId ? state : null;
-  return { requests: current?.value ?? [], loaded: current !== null, error: current?.error ?? null };
+}
+
+const NO_REQUESTS: LikeRequestRow[] = [];
+
+/**
+ * Every like_requests doc for one message, newest first — only while that
+ * message's ReactSheet is open. Single-field filter: no index needed. (At most
+ * a few dozen docs: one per person asked for, so no status filter / limit,
+ * which would also need a composite index and hide the Failed/Skipped lines.)
+ */
+export function useLikeRequestsFor(messageId: string): { requests: LikeRequestRow[]; loaded: boolean; error: string | null } {
+  const start = useMemo(() => startRequestsFor(messageId), [messageId]);
+  const { value, error } = useLive(`like_requests:${messageId}`, start);
+  return { requests: value ?? NO_REQUESTS, loaded: value !== undefined, error };
 }

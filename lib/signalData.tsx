@@ -1,12 +1,19 @@
 "use client";
 
-// Live Signal-bot data for every logged-in pledge (name + PIN session only; no
-// Firebase Auth involved). The Pi bot writes these collections with a service
-// account; the site only reads them.
+// Live Signal-bot data (name + PIN session only; no Firebase Auth involved).
+// The Pi bot writes these with a service account; the site only reads them.
+//
+// Both are LAZY shared listeners, not app-wide: the Pi rewrites a
+// signal_groups doc on every message in any group and signal_meta/status every
+// 60 s, so holding them on every page would cost each open phone a read per
+// message / per minute all evening. Only the screens that show them subscribe
+// (Chats, a thread, Send; bot status in ReactSheet, LinkCard, BotStatus), and
+// a hand-off between those screens keeps the one listener open.
 
-import { createContext, useContext, useEffect, useMemo, useState } from "react";
-import { collection, doc, onSnapshot, type DocumentData, type QuerySnapshot } from "firebase/firestore";
+import { collection, doc, type DocumentData, type QuerySnapshot } from "firebase/firestore";
 import { db } from "./firebase";
+import { useLive, type Start } from "./live";
+import { meteredDoc, meteredQuery } from "./readMeter";
 
 // ---- Firestore contract (written by the bot) --------------------------------
 
@@ -45,50 +52,28 @@ export type BotStatusDoc = {
 export type WithId<T> = T & { id: string };
 export type SignalGroupRow = WithId<SignalGroupDoc>;
 
-// ---- Provider ---------------------------------------------------------------
-
-export type SignalData = {
-  groups: SignalGroupRow[];
-  /** null once loaded if the status doc doesn't exist yet. */
-  status: BotStatusDoc | null;
-  /** True once every subscription has delivered its first snapshot. */
-  loaded: boolean;
-  error: string | null;
-};
-
-const SignalDataContext = createContext<SignalData | null>(null);
+// ---- Hooks ------------------------------------------------------------------
 
 export function rows<T>(snap: QuerySnapshot<DocumentData>): Array<WithId<T>> {
   return snap.docs.map((d) => ({ ...(d.data() as T), id: d.id }));
 }
 
-export function SignalDataProvider({ children }: { children: React.ReactNode }) {
-  const [groups, setGroups] = useState<SignalGroupRow[] | null>(null);
-  // undefined = not yet delivered; null = delivered, doc missing.
-  const [status, setStatus] = useState<BotStatusDoc | null | undefined>(undefined);
-  const [error, setError] = useState<string | null>(null);
+const startGroups: Start<SignalGroupRow[]> = (set, fail) =>
+  meteredQuery("signal_groups", collection(db, "signal_groups"), (s) => set(rows<SignalGroupDoc>(s)), (e) => fail(e.message));
 
-  useEffect(() => {
-    const onErr = (e: Error) => setError(e.message);
-    const unsubs = [
-      onSnapshot(collection(db, "signal_groups"), (s) => setGroups(rows<SignalGroupDoc>(s)), onErr),
-      onSnapshot(doc(db, "signal_meta", "status"), (s) => setStatus(s.exists() ? (s.data() as BotStatusDoc) : null), onErr),
-    ];
-    return () => unsubs.forEach((u) => u());
-  }, []);
+const startStatus: Start<BotStatusDoc | null> = (set, fail) =>
+  meteredDoc("signal_meta/status", doc(db, "signal_meta", "status"), (s) => set(s.exists() ? (s.data() as BotStatusDoc) : null), (e) => fail(e.message));
 
-  const loaded = groups !== null && status !== undefined;
+const NO_GROUPS: SignalGroupRow[] = [];
 
-  const value = useMemo<SignalData>(
-    () => ({ groups: groups ?? [], status: status ?? null, loaded, error }),
-    [groups, status, loaded, error],
-  );
-
-  return <SignalDataContext.Provider value={value}>{children}</SignalDataContext.Provider>;
+/** Every signal_groups doc (enabled or not). */
+export function useSignalGroups(): { groups: SignalGroupRow[]; loaded: boolean; error: string | null } {
+  const { value, error } = useLive("signal_groups", startGroups);
+  return { groups: value ?? NO_GROUPS, loaded: value !== undefined, error };
 }
 
-export function useSignalData(): SignalData {
-  const ctx = useContext(SignalDataContext);
-  if (!ctx) throw new Error("useSignalData() must be used inside <SignalDataProvider/>");
-  return ctx;
+/** signal_meta/status. `status` is null once loaded if the doc doesn't exist yet. */
+export function useBotStatus(): { status: BotStatusDoc | null; loaded: boolean; error: string | null } {
+  const { value, error } = useLive("signal_meta/status", startStatus);
+  return { status: value ?? null, loaded: value !== undefined, error };
 }

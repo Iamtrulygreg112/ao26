@@ -2,7 +2,8 @@
 // as each other by accident, nothing more. Anyone with the URL can write to
 // Firestore; the rules only keep PINs un-listable and un-changeable.
 
-import { doc, getDoc, setDoc } from "firebase/firestore";
+import { doc, setDoc } from "firebase/firestore";
+import { meteredGetDoc } from "./readMeter";
 import { db } from "./firebase";
 import { nowISO } from "./dates";
 import type { PinDoc } from "./types";
@@ -68,7 +69,7 @@ export type LoginResult = { ok: true } | { needsPin: true };
 
 export async function login(memberId: string, pin: string): Promise<LoginResult> {
   assertPin(pin);
-  const snap = await getDoc(doc(db, "pins", memberId));
+  const snap = await meteredGetDoc("pins", doc(db, "pins", memberId));
   if (!snap.exists()) return { needsPin: true };
   const data = snap.data() as PinDoc;
   const hash = await hashPin(pin, data.salt);
@@ -97,6 +98,6 @@ export async function setPin(memberId: string, pin: string): Promise<void> {
 
 /** True if this member has already set a PIN. */
 export async function hasPin(memberId: string): Promise<boolean> {
-  const snap = await getDoc(doc(db, "pins", memberId));
+  const snap = await meteredGetDoc("pins", doc(db, "pins", memberId));
   return snap.exists();
 }

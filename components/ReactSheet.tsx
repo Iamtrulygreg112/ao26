@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { OWNER_ID, TRACKED_MEMBERS, memberName } from "@/lib/config";
-import { useSignalData } from "@/lib/signalData";
+import { useBotStatus } from "@/lib/signalData";
 import { isLinked, type LinkedAccountRow } from "@/lib/linkData";
 import {
   useLikeRequestsFor,
@@ -194,7 +194,7 @@ function useNow(intervalMs: number): number {
 }
 
 export default function ReactSheet({ m, me, linked, initialEmoji, onClose }: Props) {
-  const { status, loaded: botLoaded } = useSignalData();
+  const { status, loaded: botLoaded } = useBotStatus();
   const now = useNow(15_000);
   const { requests } = useLikeRequestsFor(m.id);
   const [open, setOpen] = useState<Option>(null);
@@ -431,8 +431,9 @@ export default function ReactSheet({ m, me, linked, initialEmoji, onClose }: Pro
                       return (
                         <li
                           key={x.id}
-                          className="inline-flex h-8 items-center gap-1 rounded-full bg-surface2 px-3 text-xs font-medium text-text"
-                          aria-label={`${x.name} reacted ${emoji}`}
+                          className="inline-flex h-8 cursor-not-allowed items-center gap-1 rounded-full bg-surface2 px-3 text-xs font-medium text-muted opacity-40"
+                          title={`already reacted ${emoji}`}
+                          aria-label={`${x.name} already reacted ${emoji}`}
                         >
                           {x.name} <span aria-hidden>{emoji}</span>
                         </li>

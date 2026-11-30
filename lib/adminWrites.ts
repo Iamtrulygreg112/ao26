@@ -1,7 +1,8 @@
 // Every write the admin section makes. The site only ever writes the queue;
 // the Pi bot is the only thing that talks to Signal.
 
-import { collection, deleteDoc, doc, getDocs, updateDoc, writeBatch } from "firebase/firestore";
+import { collection, deleteDoc, doc, updateDoc, writeBatch } from "firebase/firestore";
+import { meteredGetDocs } from "./readMeter";
 import { db } from "./firebase";
 import { nowISO } from "./dates";
 import type { ScheduledSendDoc, SendPhotoDoc, SendStatus } from "./sendData";
@@ -57,7 +58,7 @@ const DELETABLE: ReadonlySet<SendStatus> = new Set(["sent", "failed", "cancelled
 /** Deletes the photos subcollection, then the doc. Only for finished sends. */
 export async function deleteSend(id: string, localStatus: SendStatus): Promise<void> {
   if (!DELETABLE.has(localStatus)) throw new Error("Cancel it first.");
-  const photos = await getDocs(collection(db, "scheduled_sends", id, "photos"));
+  const photos = await meteredGetDocs("scheduled_sends/photos", collection(db, "scheduled_sends", id, "photos"));
   if (photos.size > 0) {
     const batch = writeBatch(db);
     photos.forEach((p) => batch.delete(p.ref));
@@ -68,6 +69,6 @@ export async function deleteSend(id: string, localStatus: SendStatus): Promise<v
 
 /** On-demand fetch for the "Load photos" button; never subscribed. */
 export async function loadSendPhotos(id: string): Promise<SendPhotoDoc[]> {
-  const snap = await getDocs(collection(db, "scheduled_sends", id, "photos"));
+  const snap = await meteredGetDocs("scheduled_sends/photos", collection(db, "scheduled_sends", id, "photos"));
   return snap.docs.map((d) => d.data() as SendPhotoDoc).sort((a, b) => a.order - b.order);
 }

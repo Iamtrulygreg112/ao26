@@ -6,8 +6,6 @@ import {
   collection,
   deleteDoc,
   doc,
-  getDoc,
-  getDocs,
   query,
   setDoc,
   updateDoc,
@@ -15,6 +13,7 @@ import {
   writeBatch,
 } from "firebase/firestore";
 import { db } from "./firebase";
+import { meteredGetDoc, meteredGetDocs } from "./readMeter";
 import { nowISO, todayISO } from "./dates";
 import type { Position, Weight } from "./config";
 import type { AssignmentDoc, AssignmentSource, EventDoc, WorkEntryDoc } from "./types";
@@ -43,8 +42,8 @@ export async function updateEvent(id: string, patch: EventPatch): Promise<void> 
 /** Firestore has no cascade; this is the cascade. One batch: assignments + work entries + the event. */
 export async function deleteEvent(id: string): Promise<void> {
   const [assignments, entries] = await Promise.all([
-    getDocs(query(collection(db, "assignments"), where("eventId", "==", id))),
-    getDocs(query(collection(db, "work_entries"), where("eventId", "==", id))),
+    meteredGetDocs("assignments", query(collection(db, "assignments"), where("eventId", "==", id))),
+    meteredGetDocs("work_entries", query(collection(db, "work_entries"), where("eventId", "==", id))),
   ]);
   const batch = writeBatch(db);
   assignments.forEach((d) => batch.delete(d.ref));
@@ -56,7 +55,7 @@ export async function deleteEvent(id: string): Promise<void> {
 export const workEntryId = (eventId: string, memberId: string) => `${eventId}_${memberId}`;
 
 export async function addWorkEntry(input: { eventId: string; memberId: string; createdBy: string }): Promise<void> {
-  const snap = await getDoc(doc(db, "events", input.eventId));
+  const snap = await meteredGetDoc("events", doc(db, "events", input.eventId));
   if (!snap.exists()) throw new Error("This event no longer exists.");
   const event = snap.data() as EventDoc;
   if (event.date > todayISO()) throw new Error("You can log this after the event.");
@@ -158,7 +157,7 @@ export async function commitVeto(eventId: string, memberId: string, coverMemberI
 /** Several work entries at once (position null), one batch. Same future-date guard as addWorkEntry. */
 export async function addWorkEntries(eventId: string, memberIds: string[], createdBy: string): Promise<void> {
   if (memberIds.length === 0) return;
-  const snap = await getDoc(doc(db, "events", eventId));
+  const snap = await meteredGetDoc("events", doc(db, "events", eventId));
   if (!snap.exists()) throw new Error("This event no longer exists.");
   if ((snap.data() as EventDoc).date > todayISO()) throw new Error("You can log this after the event.");
   const batch = writeBatch(db);

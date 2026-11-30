@@ -249,7 +249,20 @@ Oleg Viatkin||
 Owen Buzbee||
 Patrick Yeh||
 Riley Easter||
-Seth Zahner||`}
+Seth Zahner||`},
+ {name:"Theta", m:`Adi Goel||
+Aneal Singh||
+Braden Leung||
+Bram Klein||
+Carson Spoo||
+Charlie Elison||
+Christian Hulot||
+Jacob Lindy||
+Justin Li||
+Kyle Park||
+Quinn Altman||
+Spencer Riegler||
+Wesley Lin||`}
 ].map(c=>({name:c.name, members:c.m.split("\n").map(l=>{const [n,maj,home]=l.split("|");return {name:n.trim(),major:(maj||"").trim(),home:(home||"").trim(),cls:c.name}})}));
 const ORDER = CLASSES.map(c=>c.name); // newest → oldest
 const ALL = CLASSES.flatMap(c=>c.members);
@@ -273,6 +286,44 @@ to teach, not politics, but morals;
 to foster, not partisanship, but the recognition of true merit wherever found;
 to have no narrower limits within which to work together for the elevation of man than the outlines of the world:
 these were the thoughts and hopes uppermost in the minds of the founders of the Alpha Tau Omega Fraternity.`;
+
+const CAL_SONG = `Oh, they had a little party down in Newport
+There was Harry, there was Mary, there was Grace
+Oh, they had a little party down in Newport
+And they had to carry Harry from the place
+Oh, they had to carry Harry to the ferry
+And the ferry carried Harry to the shore
+And the reason that they had to carry Harry to the ferry
+Was that Harry couldn't carry any more
+For California, for California
+The hills send back the cry
+We're out to do or die
+For California, for California
+We'll win the game or know the reason why
+And when the game is over, we will buy a keg of booze
+And drink to California 'til we wobble in our shoes
+So drink, tra-la-la
+Drink, tra-la-la
+Drink, drank, drunk last night
+Drunk the night before
+Gonna get drunk tonight
+Like I never got drunk before
+For when I'm drunk, I'm as happy as can be
+For I am member of the Souse family
+Now the Souse family is the best family
+That ever came over from old Germany
+There's the Highland Dutch, and the Lowland Dutch
+The Rotterdam Dutch, and the Irish
+Sing glorious, victorious
+One keg of beer for the four of us
+Sing glory be to God that there are no more of us
+For one of us could drink it all alone, damn near
+Here's to the Irish, dead drunk
+The lucky stiffs, they had four fifths
+And a sixpack too, of Irish brew
+And there was grandma swingin' on the outhouse door
+Without her nightie and grandpa yellin'
+More, more, more, for she was nude`;
 
 const HISTORY = [
  {k:"Founded (date)", a:"September 11, 1865", d:["March 4, 1856","September 11, 1873","November 25, 1868"]},
@@ -369,7 +420,7 @@ function mcCard(el,{getQ,onDone,label,counter}){
 
 /* ===================== VIEWS ===================== */
 const VIEWS = [
- ["home","Home"],["classes","Pledge classes"],["exec","Exec"],["greek","Greek"],["creed","Creed"],["songs","Chant & Song"],["history","History"],["exam","Mock midterm"]
+ ["home","Home"],["classes","Pledge classes"],["exec","Exec"],["greek","Greek"],["creed","Creed"],["songs","Chant & Songs"],["history","History"],["exam","Mock midterm"]
 ];
 let current = LS.get("view","home");
 function nav(){
@@ -544,7 +595,8 @@ function greekSpeed(st){
 /* ---------- MEMORIZER (creed, chant, song) ---------- */
 function memorizer(st,key,text){
   const lines=text.split("\n").map(s=>s.trim()).filter(Boolean);
-  const whole=key==="creed"; // the creed is always recited in full
+  const STRICT={creed:"the creed",song_cal:"the song"}; // recited in full, word for word
+  const strict=key in STRICT, whole=strict;
   const lvl=LS.get("mlvl_"+key,"read"); let chunk=whole?"all":LS.get("mchunk_"+key,"all"); if(chunk!=="all"&&+chunk>=lines.length)chunk="all";
   const sel=chunk==="all"?lines:[lines[+chunk]];
   const LV=[["read","1 · Read"],["fade","2 · Fade"],["initials","3 · First letters"],["recite","4 · Recite"]];
@@ -563,7 +615,11 @@ function memorizer(st,key,text){
   st.querySelectorAll(".blank").forEach(b=>{b.onclick=()=>b.classList.toggle("show");b.onkeydown=e=>{if(e.key==="Enter")b.classList.toggle("show")}});
   const rr=st.querySelector("#reroll"); if(rr) rr.onclick=()=>{LS.set("mseed",seed+1);memorizer(st,key,text)};
   const ck=st.querySelector("#chk"); if(ck) ck.onclick=()=>{
-    const target=sel.join(" ").split(/\s+/), tn=target.map(norm), typed=norm(st.querySelector("#rt").value).split(" ").filter(Boolean);
+    // Punctuation never counts: apostrophes drop ("couldn't" = "couldnt"), hyphens split ("tra-la-la" = "tra la la").
+    const mnorm=x=>norm(String(x).replace(/['’]/g,""));
+    const target=[], tn=[];
+    sel.join(" ").split(/\s+/).forEach(w=>{const ps=mnorm(w).split(" ").filter(Boolean);ps.forEach(p=>{target.push(ps.length===1?w:p);tn.push(p)})});
+    const typed=mnorm(st.querySelector("#rt").value).split(" ").filter(Boolean);
     const n=tn.length,m=typed.length,D=Array.from({length:n+1},()=>new Array(m+1).fill(0));
     for(let a=n-1;a>=0;a--)for(let b=m-1;b>=0;b--)D[a][b]=tn[a]===typed[b]?D[a+1][b+1]+1:Math.max(D[a+1][b],D[a][b+1]);
     let a=0,b=0,out=[],hits=0;
@@ -573,9 +629,9 @@ function memorizer(st,key,text){
     const extras=m-hits, exact=hits===n&&extras===0, pct=exact?100:Math.min(99,Math.max(0,Math.round(100*(hits-extras*0.5)/n)));
     const prev=LS.get("mbest_"+key+"_"+chunk,0); if(pct>prev)LS.set("mbest_"+key+"_"+chunk,pct);
     if(key==="creed") sel.forEach(l=>{const i=lines.indexOf(l);if(i>0)grade("c:"+(i-1),exact)});
-    let slip=""; if(key==="creed"&&!exact){let i=0;while(i<n&&i<m&&tn[i]===typed[i])i++;slip=`<br>First slip at word ${i+1}: expected “<b>${esc(target[i]??"(end)")}</b>”, you typed “${esc(typed[i]??"(nothing)")}”. Try again.`}
-    const okText=key==="creed"?(exact?"Exact. Word for word.":"Not exact — the creed has to be word for word.")+slip:`${pct}% · ${hits}/${n} words${extras?` · ${extras} extra`:""}`;
-    st.querySelector("#diff").innerHTML=`<div class="feedback ${(key==="creed"?exact:pct>=95)?"good":"bad"}">${okText}</div>${key==="creed"&&!exact?`<div class="row" style="margin-top:8px"><button class="btn ghost" id="retry">Try again</button></div>`:""}
+    let slip=""; if(strict&&!exact){let i=0;while(i<n&&i<m&&tn[i]===typed[i])i++;slip=`<br>First slip at word ${i+1}: expected “<b>${esc(target[i]??"(end)")}</b>”, you typed “${esc(typed[i]??"(nothing)")}”. Try again.`}
+    const okText=strict?(exact?"Exact. Word for word.":`Not exact — ${STRICT[key]} has to be word for word.`)+slip:`${pct}% · ${hits}/${n} words${extras?` · ${extras} extra`:""}`;
+    st.querySelector("#diff").innerHTML=`<div class="feedback ${(strict?exact:pct>=95)?"good":"bad"}">${okText}</div>${strict&&!exact?`<div class="row" style="margin-top:8px"><button class="btn ghost" id="retry">Try again</button></div>`:""}
     <div class="text diff" style="margin-top:10px">${out.join(" ")}</div>
     <p class="hint"><span style="color:var(--good)">green</span> = right · <span style="color:var(--bad);text-decoration:underline">red</span> = missed · <s>struck</s> = you added it</p>`;
     const rt=st.querySelector("#retry"); if(rt) rt.onclick=()=>{const ta=st.querySelector("#rt");ta.value="";st.querySelector("#diff").innerHTML="";ta.focus()};
@@ -593,9 +649,14 @@ const SONGS={
   alpha:{title:"Old Alpha",starter:"Old Alpha, how we love you, through and through…"}
 };
 function songs(){
-  const M=modes([["chant","Ruh rah rega"],["alpha","Old Alpha"]],"songs","chant");
-  $("#main").innerHTML=`<h2>Chant & Old Alpha</h2>`+M.html;
+  const M=modes([["chant","Ruh rah rega"],["alpha","Old Alpha"],["cal","Cal drinking song"]],"songs","chant");
+  $("#main").innerHTML=`<h2>Chant & songs</h2>`+M.html;
   M.wire((m,st)=>{
+    if(m==="cal"){
+      st.innerHTML=`<p class="hint">Read → Fade → First letters → Recite, always the whole song. Recite is pass/fail: every word, in order. Punctuation and capitals don't count.</p>`;
+      const holder=document.createElement("div"); st.appendChild(holder);
+      memorizer(holder,"song_cal",CAL_SONG); return;
+    }
     const s=SONGS[m]; const saved=LS.get("text_"+m,"");
     const editing=LS.get("edit_"+m,false)||!saved;
     if(editing){
@@ -666,7 +727,7 @@ function exam(){
   const mastery=()=>{const o={};DECK_KEYS.forEach(k=>o[k]=Math.round(deckMastery(k)*100));return o};
   // Mastery changes on every answer; post it at most once per 5 s (trailing).
   let mTimer=null,mDirty=false;
-  const postMastery=()=>{mDirty=true;if(mTimer)return;mTimer=setTimeout(()=>{mTimer=null;if(mDirty){mDirty=false;post({mastery:mastery()})}},5000)};
+  const postMastery=()=>{mDirty=true;if(mTimer)return;mTimer=setTimeout(()=>{mTimer=null;if(mDirty){mDirty=false;post({mastery:mastery()})}},10000)};
   const origSet=LS.set.bind(LS);
   LS.set=(k,v)=>{origSet(k,v);
     if(k==="examBest")post({examBest:Math.round(v)});

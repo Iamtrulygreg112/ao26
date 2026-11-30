@@ -1,11 +1,15 @@
 "use client";
 
-// Live Signal-link data. These hooks open their own subscriptions and are
-// mounted only by the pages that need them (Home card, /link), not globally.
+// Live Signal-link data, all through the shared listener store (lib/live):
+//   linked_accounts — ONE listener for the whole session (29 docs), shared by
+//     Home, People, Link, chat threads and the ReactSheet;
+//   link_requests   — one listener per member while a LinkCard shows it.
 
-import { useEffect, useState } from "react";
-import { collection, doc, onSnapshot, query, where } from "firebase/firestore";
+import { useMemo } from "react";
+import { collection, query, where } from "firebase/firestore";
 import { db } from "./firebase";
+import { useLive, type Start } from "./live";
+import { meteredQuery } from "./readMeter";
 import type { WithId } from "./types";
 
 // ---- Firestore contract -------------------------------------------------------
@@ -57,62 +61,43 @@ export function isActiveRequest(r: LinkRequestDoc, now: number): boolean {
 
 // ---- Hooks --------------------------------------------------------------------
 
+const startAccounts: Start<Map<string, LinkedAccountRow>> = (set, fail) =>
+  meteredQuery(
+    "linked_accounts",
+    collection(db, "linked_accounts"),
+    (s) => set(new Map(s.docs.map((d) => [d.id, { ...(d.data() as LinkedAccountDoc), id: d.id }]))),
+    (e) => fail(e.message),
+  );
+
+const NO_ACCOUNTS = new Map<string, LinkedAccountRow>();
+
 /** Every linked_accounts doc, keyed by memberId. `loaded` once the first snapshot lands. */
 export function useLinkedAccounts(): { accounts: Map<string, LinkedAccountRow>; loaded: boolean; error: string | null } {
-  const [accounts, setAccounts] = useState<Map<string, LinkedAccountRow> | null>(null);
-  const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    return onSnapshot(
-      collection(db, "linked_accounts"),
-      (s) => setAccounts(new Map(s.docs.map((d) => [d.id, { ...(d.data() as LinkedAccountDoc), id: d.id }]))),
-      (e) => setError(e.message),
-    );
-  }, []);
-
-  return { accounts: accounts ?? new Map(), loaded: accounts !== null, error };
+  const { value, error } = useLive("linked_accounts", startAccounts, { keepAlive: true });
+  return { accounts: value ?? NO_ACCOUNTS, loaded: value !== undefined, error };
 }
 
-// Snapshot state is tagged with the id it came from, so switching ids yields
-// `undefined` (not delivered) again without a setState inside the effect.
-type Delivered<T> = { id: string; value: T | null; error: string | null };
-
-/** One linked_accounts doc. `undefined` = not delivered yet; `null` = delivered, missing. */
+/** One member's linked_accounts doc, from the shared listener. `undefined` = not delivered yet; `null` = delivered, missing. */
 export function useLinkedAccount(memberId: string): { account: LinkedAccountRow | null | undefined; error: string | null } {
-  const [state, setState] = useState<Delivered<LinkedAccountRow> | null>(null);
-
-  useEffect(() => {
-    return onSnapshot(
-      doc(db, "linked_accounts", memberId),
-      (s) => setState({ id: memberId, value: s.exists() ? { ...(s.data() as LinkedAccountDoc), id: s.id } : null, error: null }),
-      (e) => setState({ id: memberId, value: null, error: e.message }),
-    );
-  }, [memberId]);
-
-  const current = state?.id === memberId ? state : null;
-  return { account: current ? current.value : undefined, error: current?.error ?? null };
+  const { accounts, loaded, error } = useLinkedAccounts();
+  return { account: loaded ? (accounts.get(memberId) ?? null) : undefined, error };
 }
 
-/** One link_requests doc. Pass null to subscribe to nothing. `undefined` = not delivered yet. */
-export function useLinkRequest(id: string | null): { request: LinkRequestRow | null | undefined; error: string | null } {
-  const [state, setState] = useState<Delivered<LinkRequestRow> | null>(null);
-
-  useEffect(() => {
-    if (!id) return;
-    return onSnapshot(
-      doc(db, "link_requests", id),
+function startRequests(memberId: string): Start<LinkRequestRow[]> {
+  return (set, fail) =>
+    meteredQuery(
+      "link_requests",
+      query(collection(db, "link_requests"), where("memberId", "==", memberId)),
       (s) => {
-        console.debug("[link] request", s.id, s.exists() ? s.data() : "(missing)");
-        setState({ id, value: s.exists() ? { ...(s.data() as LinkRequestDoc), id: s.id } : null, error: null });
+        const rows = s.docs.map((d) => ({ ...(d.data() as LinkRequestDoc), id: d.id }));
+        rows.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+        set(rows);
       },
-      (e) => setState({ id, value: null, error: e.message }),
+      (e) => fail(e.message),
     );
-  }, [id]);
-
-  if (!id) return { request: null, error: null };
-  const current = state?.id === id ? state : null;
-  return { request: current ? current.value : undefined, error: current?.error ?? null };
 }
+
+const NO_REQUESTS: LinkRequestRow[] = [];
 
 /**
  * Every link_requests doc for one member, newest first, live. Used to attach
@@ -120,22 +105,11 @@ export function useLinkRequest(id: string | null): { request: LinkRequestRow | n
  * owner made for this member) instead of creating another one — the Pi runs
  * one link session at a time, so extra requests only lengthen the queue.
  * Single-field filter only (no orderBy), so no composite index is needed.
+ * A request the card just created arrives here too (it is for this member),
+ * so there is no separate per-request listener.
  */
 export function useLinkRequests(memberId: string): { requests: LinkRequestRow[]; loaded: boolean; error: string | null } {
-  const [state, setState] = useState<Delivered<LinkRequestRow[]> | null>(null);
-
-  useEffect(() => {
-    return onSnapshot(
-      query(collection(db, "link_requests"), where("memberId", "==", memberId)),
-      (s) => {
-        const rows = s.docs.map((d) => ({ ...(d.data() as LinkRequestDoc), id: d.id }));
-        rows.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-        setState({ id: memberId, value: rows, error: null });
-      },
-      (e) => setState({ id: memberId, value: null, error: e.message }),
-    );
-  }, [memberId]);
-
-  const current = state?.id === memberId ? state : null;
-  return { requests: current?.value ?? [], loaded: current !== null, error: current?.error ?? null };
+  const start = useMemo(() => startRequests(memberId), [memberId]);
+  const { value, error } = useLive(`link_requests:${memberId}`, start);
+  return { requests: value ?? NO_REQUESTS, loaded: value !== undefined, error };
 }

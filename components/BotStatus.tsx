@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { useSignalData } from "@/lib/signalData";
+import { useBotStatus } from "@/lib/signalData";
 import { formatRelative } from "@/lib/dates";
 
 const ONLINE_WINDOW_MS = 3 * 60 * 1000;
@@ -19,7 +19,7 @@ function Badge({ children, tone = "text-muted" }: { children: React.ReactNode; t
  * `detailed` (the Send page) adds the DRY RUN / ARMED / groups badges.
  */
 export default function BotStatus({ detailed = false }: { detailed?: boolean }) {
-  const { status } = useSignalData();
+  const { status } = useBotStatus();
   // Re-evaluate "within 3 minutes" without waiting for a new snapshot.
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {

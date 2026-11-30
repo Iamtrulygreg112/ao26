@@ -1,6 +1,13 @@
 import { getApp, getApps, initializeApp } from "firebase/app";
 import { getAuth } from "firebase/auth";
-import { getFirestore } from "firebase/firestore";
+import {
+  getFirestore,
+  initializeFirestore,
+  memoryLocalCache,
+  persistentLocalCache,
+  persistentMultipleTabManager,
+  type Firestore,
+} from "firebase/firestore";
 
 // The Firebase web config is public by design; the Firestore rules are the security.
 const env = {
@@ -36,6 +43,27 @@ function requireConfig(): Record<keyof typeof env, string> {
 // Next hot reload re-runs modules, so reuse the existing app if one is registered.
 const app = getApps().length ? getApp() : initializeApp(requireConfig());
 
-export const db = getFirestore(app);
+// Persistent (IndexedDB) cache: reopening a chat or reloading the app on the
+// same phone resumes listeners from cache and pays only for what changed.
+// Falls back to the memory cache where IndexedDB is refused (private mode,
+// server prerender). Hot reload re-runs this module after Firestore already
+// exists — initializeFirestore throws then, and getFirestore returns it.
+function makeDb(): Firestore {
+  try {
+    const localCache =
+      typeof window === "undefined" || typeof indexedDB === "undefined"
+        ? memoryLocalCache()
+        : persistentLocalCache({ tabManager: persistentMultipleTabManager() });
+    return initializeFirestore(app, { localCache });
+  } catch {
+    try {
+      return getFirestore(app);
+    } catch {
+      return initializeFirestore(app, { localCache: memoryLocalCache() });
+    }
+  }
+}
+
+export const db = makeDb();
 // Only the admin gate uses this (Google sign-in); pledges still log in with name + PIN.
 export const auth = getAuth(app);

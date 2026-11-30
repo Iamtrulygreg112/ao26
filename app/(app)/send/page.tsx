@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { useSignalData } from "@/lib/signalData";
+import { useSignalGroups } from "@/lib/signalData";
 import { useSendData, type ScheduledSendRow, type SendPhotoDoc, type SendStatus } from "@/lib/sendData";
 import { MAX_PHOTOS, MAX_TEXT, cancelSend, deleteSend, loadSendPhotos, scheduleSend } from "@/lib/adminWrites";
 import { compressImage, formatBytes } from "@/lib/photos";
@@ -58,7 +58,7 @@ function XIcon({ size = 14 }: { size?: number }) {
 }
 
 function Composer() {
-  const { groups } = useSignalData();
+  const { groups } = useSignalGroups();
   const enabled = groups.filter((g) => g.enabled).sort((a, b) => a.name.localeCompare(b.name));
 
   const [groupId, setGroupId] = useState<string | null>(null);

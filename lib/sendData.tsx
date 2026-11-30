@@ -5,7 +5,8 @@
 // and are fetched on demand from the Send page).
 
 import { createContext, useContext, useEffect, useMemo, useState } from "react";
-import { collection, limit, onSnapshot, orderBy, query } from "firebase/firestore";
+import { collection, limit, orderBy, query } from "firebase/firestore";
+import { meteredQuery } from "./readMeter";
 import { db } from "./firebase";
 import { useAdmin } from "./adminAuth";
 import { rows, type WithId } from "./signalData";
@@ -57,8 +58,9 @@ export function SendDataProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     if (!isAdmin) return;
-    const unsub = onSnapshot(
-      query(collection(db, "scheduled_sends"), orderBy("sendAt", "desc"), limit(100)),
+    const unsub = meteredQuery(
+      "scheduled_sends",
+      query(collection(db, "scheduled_sends"), orderBy("sendAt", "desc"), limit(30)),
       (s) => setSends(rows<ScheduledSendDoc>(s)),
       (e: Error) => setError(e.message),
     );

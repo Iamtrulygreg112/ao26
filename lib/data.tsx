@@ -1,8 +1,10 @@
 "use client";
 
-import { createContext, useContext, useEffect, useMemo, useState } from "react";
-import { collection, onSnapshot, type QuerySnapshot, type DocumentData } from "firebase/firestore";
+import { createContext, useContext, useMemo } from "react";
+import { collection, type QuerySnapshot, type DocumentData } from "firebase/firestore";
 import { db } from "./firebase";
+import { useLive, type Start } from "./live";
+import { meteredQuery } from "./readMeter";
 import { computeStandings } from "./standings";
 import type { AssignmentDoc, AssignmentRow, EventDoc, EventRow, Standing, WorkEntryDoc, WorkEntryRow } from "./types";
 
@@ -20,28 +22,27 @@ function rows<T>(snap: QuerySnapshot<DocumentData>): Array<T & { id: string }> {
   return snap.docs.map((d) => ({ ...(d.data() as T), id: d.id }));
 }
 
+function whole<T>(name: string): Start<Array<T & { id: string }>> {
+  return (set, fail) => meteredQuery(name, collection(db, name), (s) => set(rows<T>(s)), (e) => fail(e.message));
+}
+
 /**
  * Subscribes to the whole dataset (a few hundred docs at most) so every page
  * updates live for everyone. Renders `fallback` until all three collections
  * have delivered their first snapshot.
  */
 export function DataProvider({ children, fallback }: { children: React.ReactNode; fallback: React.ReactNode }) {
-  const [events, setEvents] = useState<EventRow[] | null>(null);
-  const [assignments, setAssignments] = useState<AssignmentRow[] | null>(null);
-  const [workEntries, setWorkEntries] = useState<WorkEntryRow[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  // One listener each for the whole page load (shared store: Strict Mode and
+  // remounts never re-subscribe).
+  const ev = useLive("events", whole<EventDoc>("events"), { keepAlive: true });
+  const as = useLive("assignments", whole<AssignmentDoc>("assignments"), { keepAlive: true });
+  const we = useLive("work_entries", whole<WorkEntryDoc>("work_entries"), { keepAlive: true });
+  const events: EventRow[] | undefined = ev.value;
+  const assignments: AssignmentRow[] | undefined = as.value;
+  const workEntries: WorkEntryRow[] | undefined = we.value;
+  const error = ev.error ?? as.error ?? we.error;
 
-  useEffect(() => {
-    const onErr = (e: Error) => setError(e.message);
-    const unsubs = [
-      onSnapshot(collection(db, "events"), (s) => setEvents(rows<EventDoc>(s)), onErr),
-      onSnapshot(collection(db, "assignments"), (s) => setAssignments(rows<AssignmentDoc>(s)), onErr),
-      onSnapshot(collection(db, "work_entries"), (s) => setWorkEntries(rows<WorkEntryDoc>(s)), onErr),
-    ];
-    return () => unsubs.forEach((u) => u());
-  }, []);
-
-  const loaded = events !== null && assignments !== null && workEntries !== null;
+  const loaded = events !== undefined && assignments !== undefined && workEntries !== undefined;
 
   const value = useMemo<Data>(() => {
     const e = events ?? [];

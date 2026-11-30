@@ -5,8 +5,8 @@ import Link from "next/link";
 import { useParams, useSearchParams } from "next/navigation";
 import { useSession } from "@/lib/useSession";
 import { OWNER_ID, TRACKED_MEMBERS } from "@/lib/config";
-import { useChat, type ChatMessageRow } from "@/lib/chatData";
-import { useSignalData } from "@/lib/signalData";
+import { MAX_PAGES, useChat, type ChatMessageRow } from "@/lib/chatData";
+import { useSignalGroups } from "@/lib/signalData";
 import { isLinked, useLinkedAccounts } from "@/lib/linkData";
 import { AdminAuthProvider, useAdmin } from "@/lib/adminAuth";
 import { dayKey, formatDayLabel } from "@/lib/dates";
@@ -49,9 +49,9 @@ function buildItems(messages: ChatMessageRow[], now: number): Item[] {
 function Thread({ groupDocId, owner }: { groupDocId: string; owner: boolean }) {
   const { session } = useSession();
   const me = session?.id ?? "";
-  const { groups } = useSignalData();
+  const { groups } = useSignalGroups();
   const group = groups.find((g) => g.groupDocId === groupDocId || g.id === groupDocId) ?? null;
-  const { messages, loaded, error, hasMore, loadingOlder, loadOlder } = useChat(groupDocId, { owner });
+  const { messages, loaded, error, hasMore, capped, loadingOlder, loadOlder } = useChat(groupDocId, { owner });
   const { accounts } = useLinkedAccounts();
   const linkedCount = TRACKED_MEMBERS.filter((x) => isLinked(accounts.get(x.id))).length;
   // The bot writes `members` as a count; older docs may carry a list.
@@ -147,7 +147,8 @@ function Thread({ groupDocId, owner }: { groupDocId: string; owner: boolean }) {
                 <Spinner /> Older messages…
               </p>
             )}
-            {!hasMore && messages.length > 0 && <p className="py-2 text-center text-[11px] text-muted">Beginning of the last 30 days</p>}
+            {capped && <p className="py-2 text-center text-[11px] text-muted">That&apos;s the last {MAX_PAGES * 50} messages</p>}
+            {!hasMore && !capped && messages.length > 0 && <p className="py-2 text-center text-[11px] text-muted">Beginning of the last 30 days</p>}
             {messages.length === 0 && <p className="py-8 text-center text-sm text-muted">No messages in the last 30 days.</p>}
             {items.map((it) =>
               it.kind === "day" ? (
