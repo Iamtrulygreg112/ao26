@@ -10,11 +10,16 @@ import {
   MAX_MEDIA_BYTES,
   MAX_PROXY_FILES,
   MAX_PROXY_TEXT,
+  RECENT_MS,
+  countsAsSent,
   isInFlight,
+  myProxySendIds,
+  rememberMyProxySend,
   requestProxySend,
   setProxyAccess,
   useProxyAccess,
   useProxySend,
+  useRecentProxySends,
   type ProxySendRow,
 } from "@/lib/proxyData";
 import { compressImage, formatBytes } from "@/lib/photos";
@@ -229,6 +234,7 @@ export default function ProxyPage() {
 
   const currentId = useSyncExternalStore(subscribeCurrent, readCurrent, () => null);
   const { send: current, error: currentError } = useProxySend(currentId);
+  const recent = useRecentProxySends();
 
   const [memberId, setMemberId] = useState<string | null>(null);
   const [groupId, setGroupId] = useState<string | null>(null);
@@ -255,6 +261,15 @@ export default function ProxyPage() {
   const group: SignalGroupRow | null = enabled.find((g) => g.groupId === groupId) ?? null;
   const sendable = (id: string) => isLinked(accounts.get(id)) && allowed(id);
   const who = memberId && sendable(memberId) ? memberId : null;
+
+  // Someone else already sent as this person in the last 10 minutes → warn.
+  const mine = myProxySendIds();
+  const already = who
+    ? (recent
+        .filter((r) => r.memberId === who && countsAsSent(r) && !mine.has(r.id) && now - new Date(r.createdAt).getTime() < RECENT_MS)
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0] ?? null)
+    : null;
+  const alreadyMins = already ? Math.max(1, Math.round((now - new Date(already.createdAt).getTime()) / 60000)) : 0;
 
   const lastSeenMs = bot ? new Date(bot.lastSeen).getTime() : NaN;
   const online = Number.isFinite(lastSeenMs) && now - lastSeenMs < OFFLINE_AFTER_MS;
@@ -314,6 +329,7 @@ export default function ProxyPage() {
     try {
       await requestProxySend(who, group, text, files, {
         onCreated: (id) => {
+          rememberMyProxySend(id);
           writeCurrent(id);
           setText("");
           setItems([]);
@@ -380,6 +396,16 @@ export default function ProxyPage() {
                 </button>
               );
             })}
+          </div>
+        )}
+        {already && who && (
+          <div className="space-y-1 rounded-xl border border-gold/40 bg-gold/10 p-3 text-sm" role="alert">
+            <p className="font-medium text-gold">⚠️ This message was already sent by someone else</p>
+            <p className="text-muted">
+              Someone sent as {firstName(nameOf(who))} to {already.groupName} {alreadyMins} min ago
+              {already.text ? <>: &ldquo;<span className="line-clamp-2 inline">{already.text}</span>&rdquo;</> : mediaSummary(already.media) ? ` (${mediaSummary(already.media)})` : ""}
+            </p>
+            <p className="text-muted">Check the chat before sending again.</p>
           </div>
         )}
         {accountsError && <p className="text-sm text-danger">{accountsError}</p>}
@@ -505,9 +531,9 @@ export default function ProxyPage() {
 
       {confirming && who && group && (
         <ConfirmDialog
-          title={`Send to ${group.name} as ${nameOf(who)}?`}
-          body={`This posts from ${firstName(nameOf(who))}'s real Signal account${items.length ? ` (with ${countLabel(items)})` : ""}.`}
-          confirmLabel="Send"
+          title={already ? "This message was already sent by someone else" : `Send to ${group.name} as ${nameOf(who)}?`}
+          body={`${already ? `Someone sent as ${firstName(nameOf(who))} to ${already.groupName} ${alreadyMins} min ago. Send to ${group.name} anyway? ` : ""}This posts from ${firstName(nameOf(who))}'s real Signal account${items.length ? ` (with ${countLabel(items)})` : ""}.`}
+          confirmLabel={already ? "Send anyway" : "Send"}
           onClose={() => setConfirming(false)}
           onConfirm={submit}
         />

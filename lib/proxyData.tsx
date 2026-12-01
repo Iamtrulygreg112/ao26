@@ -9,7 +9,7 @@
 // the bot owns every status transition. Reads: proxy_access (≤ 29 docs, only
 // while /proxy is open) and the ONE request this browser is waiting on.
 
-import { Bytes, addDoc, collection, doc, setDoc, updateDoc } from "firebase/firestore";
+import { Bytes, addDoc, collection, doc, query, setDoc, updateDoc, where } from "firebase/firestore";
 import { db } from "./firebase";
 import { nowISO } from "./dates";
 import { useLive, type Start } from "./live";
@@ -75,6 +75,51 @@ export function useProxyAccess(): { allowed: (memberId: string) => boolean; load
 export async function setProxyAccess(memberId: string, allowOthers: boolean): Promise<void> {
   const data: ProxyAccessDoc = { memberId, allowOthers, updatedAt: nowISO() };
   await setDoc(doc(db, "proxy_access", memberId), data);
+}
+
+// ---- Recent sends (the "someone already sent as Berk" warning) ------------------
+
+export const RECENT_MS = 10 * 60 * 1000;
+
+/** A send that did (or still will) go out — not skipped, failed or a dry run. */
+export const countsAsSent = (s: ProxySendDoc) => s.status !== "skipped" && s.status !== "failed" && s.status !== "dry_run";
+
+// One listener while /proxy is open: every proxy send created since 10 minutes
+// before the page opened (a single-field range, so no composite index). The
+// page filters it to the last 10 minutes as time passes.
+const startRecent: Start<ProxySendRow[]> = (set, fail) =>
+  meteredQuery(
+    "proxy_sends",
+    query(collection(db, "proxy_sends"), where("createdAt", ">=", new Date(Date.now() - RECENT_MS).toISOString())),
+    (s) => set(s.docs.map((d) => ({ ...(d.data() as ProxySendDoc), id: d.id }))),
+    (e) => fail(e.message),
+  );
+
+const NO_SENDS: ProxySendRow[] = [];
+
+export function useRecentProxySends(): ProxySendRow[] {
+  return useLive("proxy_sends:recent", startRecent).value ?? NO_SENDS;
+}
+
+// Sends THIS browser created, so a warning is only about someone else's send.
+// Nothing about who sent what is stored anywhere else.
+const MINE_KEY = "ao26_proxy_mine";
+
+export function myProxySendIds(): Set<string> {
+  try {
+    return new Set(JSON.parse(localStorage.getItem(MINE_KEY) ?? "[]") as string[]);
+  } catch {
+    return new Set();
+  }
+}
+
+export function rememberMyProxySend(id: string) {
+  try {
+    const ids = [...myProxySendIds(), id].slice(-50);
+    localStorage.setItem(MINE_KEY, JSON.stringify(ids));
+  } catch {
+    // private mode: the warning may then also show for your own sends
+  }
 }
 
 // ---- The one request this browser is waiting on ------------------------------------
