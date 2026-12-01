@@ -8,7 +8,6 @@ const NAMES = [
   "Adrian",
   "Ishaan",
   "Husam",
-  "Garrett",
   "Will",
   "Aja",
   "Landon",
@@ -22,7 +21,6 @@ const NAMES = [
   "Micah",
   "Wyatt",
   "Jett",
-  "Aden",
   "James",
   "Tristan",
   "Xander",
@@ -43,7 +41,8 @@ export const MEMBER_IDS: string[] = MEMBERS.map((m) => m.id);
 
 export const OWNER_ID = "chase";
 
-/** The 28 pledges the bot tracks (everyone but the owner), in config order. */
+/** The pledges the bot tracks (everyone but the owner), in config order.
+ *  Garrett and Aden dropped on 2026-12-01 and were removed. */
 export const TRACKED_MEMBERS: Member[] = MEMBERS.filter((m) => m.id !== OWNER_ID);
 
 export function memberName(id: string): string {

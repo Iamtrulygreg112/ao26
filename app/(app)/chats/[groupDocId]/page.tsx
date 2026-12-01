@@ -12,6 +12,7 @@ import { AdminAuthProvider, useAdmin } from "@/lib/adminAuth";
 import { dayKey, formatDayLabel } from "@/lib/dates";
 import ChatBubble from "@/components/ChatBubble";
 import ReactSheet from "@/components/ReactSheet";
+import ScanPanel from "@/components/ScanPanel";
 import Spinner from "@/components/Spinner";
 
 const GROUP_WINDOW_MS = 5 * 60 * 1000;
@@ -62,6 +63,17 @@ function Thread({ groupDocId, owner }: { groupDocId: string; owner: boolean }) {
   const [unseen, setUnseen] = useState(false);
   const [openId, setOpenId] = useState<string | null>(null);
   const [openEmoji, setOpenEmoji] = useState<string | undefined>(undefined);
+  // Scan mode: tap messages to count who has sent theirs.
+  const [scanning, setScanning] = useState(false);
+  const [picked, setPicked] = useState<Set<string>>(() => new Set());
+  const togglePick = useCallback((m: ChatMessageRow) => {
+    setPicked((s) => {
+      const next = new Set(s);
+      if (next.has(m.id)) next.delete(m.id);
+      else next.add(m.id);
+      return next;
+    });
+  }, []);
   const lastCount = useRef(0);
   const lastNewestId = useRef<string | null>(null);
   const prependState = useRef<{ height: number; top: number } | null>(null);
@@ -117,6 +129,12 @@ function Thread({ groupDocId, owner }: { groupDocId: string; owner: boolean }) {
   }
 
   const openMessage = openId ? messages.find((m) => m.id === openId) ?? null : null;
+  const pickedMessages = scanning ? messages.filter((m) => picked.has(m.id)) : [];
+
+  function stopScan() {
+    setScanning(false);
+    setPicked(new Set());
+  }
 
   return (
     <div className="-mb-24 flex h-[calc(100dvh-5.5rem)] flex-col">
@@ -132,6 +150,18 @@ function Thread({ groupDocId, owner }: { groupDocId: string; owner: boolean }) {
             {owner && <> · owner only</>}
           </p>
         </div>
+        {!scanning && (
+          <button
+            type="button"
+            onClick={() => setScanning(true)}
+            className="flex h-9 shrink-0 items-center gap-1.5 rounded-full border border-border bg-surface px-3 text-sm font-medium transition hover:text-azure active:scale-[0.98]"
+          >
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+              <path d="M4 7V5a1 1 0 0 1 1-1h2M17 4h2a1 1 0 0 1 1 1v2M20 17v2a1 1 0 0 1-1 1h-2M7 20H5a1 1 0 0 1-1-1v-2M7 12h10" />
+            </svg>
+            Scan
+          </button>
+        )}
       </header>
 
       <div ref={scroller} onScroll={onScroll} className="relative min-h-0 flex-1 overflow-y-auto overscroll-contain px-1 py-2">
@@ -156,10 +186,17 @@ function Thread({ groupDocId, owner }: { groupDocId: string; owner: boolean }) {
                   <span className="rounded-full bg-surface px-3 py-1 text-[11px] font-medium text-muted">{it.label}</span>
                 </div>
               ) : (
-                <ChatBubble key={it.key} m={it.m} showName={it.showName} mine={!!me && it.m.authorMemberId === me} onOpen={(m, emoji) => {
+                <ChatBubble
+                  key={it.key}
+                  m={it.m}
+                  showName={it.showName}
+                  mine={!!me && it.m.authorMemberId === me}
+                  onOpen={(m, emoji) => {
                     setOpenId(m.id);
                     setOpenEmoji(emoji);
-                  }} />
+                  }}
+                  scan={scanning ? { selected: picked.has(it.m.id), onToggle: togglePick } : undefined}
+                />
               ),
             )}
           </>
@@ -177,6 +214,8 @@ function Thread({ groupDocId, owner }: { groupDocId: string; owner: boolean }) {
           </button>
         </div>
       )}
+
+      {scanning && <ScanPanel chatKey={groupDocId} selected={pickedMessages} onClear={() => setPicked(new Set())} onDone={stopScan} />}
 
       {openMessage && <ReactSheet key={`${openMessage.id}:${openEmoji ?? ""}`} m={openMessage} me={me} linked={accounts} initialEmoji={openEmoji} onClose={() => setOpenId(null)} />}
     </div>

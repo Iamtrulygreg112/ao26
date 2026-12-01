@@ -26,21 +26,36 @@ type Props = {
   mine: boolean;
   /** Opens the react sheet; `emoji` preselects a reaction (a tapped pill). */
   onOpen: (m: ChatMessageRow, emoji?: string) => void;
+  /** Scan mode: every tap toggles this message in the count instead. */
+  scan?: { selected: boolean; onToggle: (m: ChatMessageRow) => void };
 };
 
-export default function ChatBubble({ m, showName, mine, onOpen }: Props) {
+export default function ChatBubble({ m, showName, mine, onOpen, scan }: Props) {
   const pills = reactionPills(m.reactions);
   const author = colorFor(m.authorUuid || m.authorName);
+  const tap = (emoji?: string) => (scan ? scan.onToggle(m) : onOpen(m, emoji));
+  const picked = !!scan?.selected;
 
   return (
     <div className={`flex ${mine ? "justify-end" : "justify-start"}`}>
-      <div className={`max-w-[85%] md:max-w-[70%] ${showName ? "mt-2" : "mt-0.5"}`}>
+      <div className={`relative max-w-[85%] md:max-w-[70%] ${showName ? "mt-2" : "mt-0.5"}`}>
+        {picked && (
+          <span
+            className={`absolute -top-1.5 z-10 flex h-5 w-5 items-center justify-center rounded-full bg-gold text-bg ${mine ? "-left-1.5" : "-right-1.5"}`}
+            aria-hidden
+          >
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3.5" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M5 12l5 5L20 7" />
+            </svg>
+          </span>
+        )}
         <button
           type="button"
-          onClick={() => onOpen(m)}
+          onClick={() => tap()}
+          aria-pressed={scan ? picked : undefined}
           className={`block w-full rounded-2xl px-3.5 py-2 text-left transition active:scale-[0.99] ${
             mine ? "rounded-br-md bg-azure text-white" : "rounded-bl-md bg-surface2 text-text"
-          }`}
+          } ${picked ? "outline-2 outline-offset-2 outline-gold" : ""} ${scan && !picked ? "opacity-60" : ""}`}
         >
           {showName && !mine && <p className={`mb-0.5 text-xs font-semibold ${author.name}`}>{m.authorName}</p>}
           {m.quote && (
@@ -69,7 +84,7 @@ export default function ChatBubble({ m, showName, mine, onOpen }: Props) {
                 <button
                   key={emoji}
                   type="button"
-                  onClick={() => onOpen(m, emoji)}
+                  onClick={() => tap(emoji)}
                   aria-label={`${emoji} ${n}, react as someone`}
                   className={`inline-flex h-6 items-center gap-1 rounded-full border px-2 text-[11px] font-medium tabular-nums transition active:scale-[0.97] ${
                     thumbs && n >= GOLD_AT ? "border-gold/50 bg-gold/15 text-gold" : "border-border bg-surface text-text"

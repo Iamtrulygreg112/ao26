@@ -2,7 +2,7 @@ rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
     function validMember(id) {
-      return id in ['alex','sebastian','adrian','ishaan','husam','garrett','will','aja','landon','matheus','martin','kaden','kyle','hayden','declan','tucker','micah','wyatt','jett','aden','james','tristan','xander','emilio','kyan','berk','gabe','luca','chase'];
+      return id in ['alex','sebastian','adrian','ishaan','husam','will','aja','landon','matheus','martin','kaden','kyle','hayden','declan','tucker','micah','wyatt','jett','james','tristan','xander','emilio','kyan','berk','gabe','luca','chase'];
     }
     match /events/{id} {
       allow read: if true;
