@@ -23,7 +23,7 @@ export default function LoginPage() {
   const [padKey, setPadKey] = useState(0);
 
   useEffect(() => {
-    if (hydrated && session) router.replace("/home");
+    if (hydrated && session) router.replace("/chats");
   }, [hydrated, session, router]);
 
   const clearPad = useCallback(() => setPadKey((k) => k + 1), []);
@@ -67,7 +67,7 @@ export default function LoginPage() {
 
   function finish(m: Member) {
     setSession({ id: m.id, name: m.name });
-    router.replace("/home");
+    router.replace("/chats");
   }
 
   async function onComplete(pin: string) {

@@ -43,19 +43,28 @@ service cloud.firestore {
     match /signal_groups/{id}   { allow read: if true; allow write: if false; }
     match /signal_messages/{id} { allow read: if true; allow write: if false; }
     match /signal_meta/{id}     { allow read: if true; allow write: if false; }
+    // Scheduled sends: open to every PIN session (no Google sign-in), so the
+    // rules check shape only. The bot sends them from the owner's account.
     match /scheduled_sends/{id} {
-      allow read, delete: if isAdmin();
-      allow create: if isAdmin()
-        && request.resource.data.status == 'pending'
-        && request.resource.data.createdBy == 'chase'
+      allow read: if true;
+      allow create: if request.resource.data.status == 'pending'
+        && validMember(request.resource.data.createdBy)
+        && request.resource.data.keys().hasOnly(['groupId','groupName','text','sendAt','status','createdAt','createdBy','photoCount'])
         && request.resource.data.groupId is string
         && request.resource.data.sendAt is string
         && request.resource.data.text is string && request.resource.data.text.size() <= 2000
         && request.resource.data.photoCount is int && request.resource.data.photoCount <= 6;
-      allow update: if isAdmin()
-        && resource.data.status == 'pending'
-        && request.resource.data.status == 'cancelled';
-      match /photos/{n} { allow read, write: if isAdmin(); }
+      allow update: if resource.data.status == 'pending'
+        && request.resource.data.status == 'cancelled'
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status']);
+      allow delete: if resource.data.status in ['sent', 'failed', 'cancelled', 'dry_run'];
+      match /photos/{n} {
+        allow read: if true;
+        allow create: if request.resource.data.keys().hasOnly(['order','mime','base64'])
+          && request.resource.data.base64 is string && request.resource.data.base64.size() <= 900000;
+        allow update: if false;
+        allow delete: if true;
+      }
     }
     // ---- Signal linking -------------------------------------------------------
     // The site only CREATES a request (status "pending"); the Pi bot owns every
@@ -80,6 +89,49 @@ service cloud.firestore {
         && request.resource.data.keys().hasOnly(['messageId','memberId','requestedBy','status','createdAt','emoji'])
         && (!('emoji' in request.resource.data) || (request.resource.data.emoji is string && request.resource.data.emoji.size() > 0 && request.resource.data.emoji.size() <= 32));
       allow update, delete: if false;
+    }
+    // ---- Proxy send: one text message from a linked pledge's own account ----------
+    // Every pledge consented in writing. The site only CREATES a request; the
+    // bot owns every transition (sent / dry_run / skipped / failed). Each member
+    // can switch "others may send as me" off at any time in proxy_access/{me};
+    // the bot re-reads it right before every send.
+    // Text only: created "pending". With photos/videos: created "uploading",
+    // the chunks are written, then the site flips it to "pending" (its only
+    // update). The bot deletes the chunks after the send.
+    match /proxy_sends/{id} {
+      allow read: if true;
+      allow create: if request.resource.data.status in ['pending', 'uploading']
+        && validMember(request.resource.data.memberId)
+        && request.resource.data.keys().hasOnly(['memberId','groupId','groupDocId','groupName','text','media','status','createdAt'])
+        && request.resource.data.groupId is string && request.resource.data.groupId.size() > 0
+        && request.resource.data.groupDocId is string
+        && request.resource.data.groupName is string
+        && request.resource.data.createdAt is string
+        && request.resource.data.text is string && request.resource.data.text.size() <= 2000
+        && (!('media' in request.resource.data) || (request.resource.data.media is list && request.resource.data.media.size() <= 6))
+        && (request.resource.data.text.size() > 0 || ('media' in request.resource.data && request.resource.data.media.size() > 0))
+        && (request.resource.data.status == 'pending' || ('media' in request.resource.data && request.resource.data.media.size() > 0));
+      allow update: if resource.data.status == 'uploading'
+        && request.resource.data.status == 'pending'
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status']);
+      allow delete: if false;
+      match /chunks/{chunkId} {
+        allow read: if false;
+        allow create: if get(/databases/$(database)/documents/proxy_sends/$(id)).data.status == 'uploading'
+          && request.resource.data.keys().hasOnly(['file','part','data'])
+          && request.resource.data.file is int && request.resource.data.part is int
+          && chunkId == string(request.resource.data.file) + '_' + string(request.resource.data.part)
+          && request.resource.data.data is bytes && request.resource.data.data.size() <= 921600;
+        allow update, delete: if false;
+      }
+    }
+    match /proxy_access/{memberId} {
+      allow read: if true;
+      allow create, update: if validMember(memberId)
+        && request.resource.data.memberId == memberId
+        && request.resource.data.keys().hasOnly(['memberId','allowOthers','updatedAt'])
+        && request.resource.data.allowOthers is bool;
+      allow delete: if false;
     }
     // ---- Pledge drill scoreboard ---------------------------------------------------
     // Each member writes only their own doc (memberId must match the doc id) and

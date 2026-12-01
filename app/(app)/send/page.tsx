@@ -8,6 +8,7 @@ import { MAX_PHOTOS, MAX_TEXT, cancelSend, deleteSend, loadSendPhotos, scheduleS
 import { compressImage, formatBytes } from "@/lib/photos";
 import { formatDateTime, nowISO } from "@/lib/dates";
 import { errorText } from "@/lib/writes";
+import { getSession } from "@/lib/session";
 import ConfirmDialog from "@/components/ConfirmDialog";
 import Spinner from "@/components/Spinner";
 
@@ -154,6 +155,7 @@ function Composer() {
       text,
       sendAt: isNow ? nowISO() : new Date(sendAtMs).toISOString(),
       photos: photos.map((p) => ({ base64: p.base64 })),
+      createdBy: getSession()?.id ?? "unknown",
     });
     photos.forEach((p) => URL.revokeObjectURL(p.url));
     setPhotos([]);

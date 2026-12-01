@@ -1,14 +1,13 @@
 "use client";
 
-// Live scheduled-sends queue. Subscribes only while the signed-in Google
-// account is the admin, and never to photos subcollections (they hold base64
-// and are fetched on demand from the Send page).
+// Live scheduled-sends queue (any PIN session, only while /send is open).
+// Never subscribes to photos subcollections (they hold base64 and are fetched
+// on demand from the Send page).
 
 import { createContext, useContext, useEffect, useMemo, useState } from "react";
 import { collection, limit, orderBy, query } from "firebase/firestore";
 import { meteredQuery } from "./readMeter";
 import { db } from "./firebase";
-import { useAdmin } from "./adminAuth";
 import { rows, type WithId } from "./signalData";
 
 // ---- Firestore contract -------------------------------------------------------
@@ -23,7 +22,7 @@ export type ScheduledSendDoc = {
   sendAt: string; // ISO UTC
   status: SendStatus;
   createdAt: string; // ISO
-  createdBy: "chase";
+  createdBy: string; // member id of whoever scheduled it
   photoCount: number;
   // Set by the bot on failed / dry_run.
   error?: string;
@@ -52,12 +51,10 @@ export type SendData = {
 const SendDataContext = createContext<SendData | null>(null);
 
 export function SendDataProvider({ children }: { children: React.ReactNode }) {
-  const { isAdmin } = useAdmin();
   const [sends, setSends] = useState<ScheduledSendRow[] | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!isAdmin) return;
     const unsub = meteredQuery(
       "scheduled_sends",
       query(collection(db, "scheduled_sends"), orderBy("sendAt", "desc"), limit(30)),
@@ -65,7 +62,7 @@ export function SendDataProvider({ children }: { children: React.ReactNode }) {
       (e: Error) => setError(e.message),
     );
     return unsub;
-  }, [isAdmin]);
+  }, []);
 
   const value = useMemo<SendData>(() => ({ sends: sends ?? [], loaded: sends !== null, error }), [sends, error]);
 

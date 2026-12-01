@@ -1,4 +1,4 @@
-// Every write the admin section makes. The site only ever writes the queue;
+// Every write the Send page makes (any PIN session). The site only ever writes the queue;
 // the Pi bot is the only thing that talks to Signal.
 
 import { collection, deleteDoc, doc, updateDoc, writeBatch } from "firebase/firestore";
@@ -17,6 +17,8 @@ export type NewSend = {
   text: string;
   sendAt: string; // ISO UTC
   photos: Array<{ base64: string }>;
+  /** Member id of whoever is scheduling it. */
+  createdBy: string;
 };
 
 /** One batch: the pending doc plus one photos/{n} doc per image. All or nothing. */
@@ -34,7 +36,7 @@ export async function scheduleSend(input: NewSend): Promise<string> {
     sendAt: input.sendAt,
     status: "pending",
     createdAt: nowISO(),
-    createdBy: "chase",
+    createdBy: input.createdBy,
     photoCount: input.photos.length,
   };
   const batch = writeBatch(db);

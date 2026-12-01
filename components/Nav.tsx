@@ -3,9 +3,9 @@
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { TITLE } from "@/lib/config";
-import { clearSession, getSession } from "@/lib/session";
+import { clearSession } from "@/lib/session";
 
-type Tab = { href: "/home" | "/chats" | "/people" | "/events" | "/standings" | "/drill" | "/send"; label: string; icon: React.ReactNode };
+type Tab = { href: "/chats" | "/people" | "/drill" | "/proxy" | "/send"; label: string; icon: React.ReactNode };
 
 const ICON = {
   width: 22,
@@ -20,16 +20,6 @@ const ICON = {
 };
 
 const TABS: Tab[] = [
-  {
-    href: "/home",
-    label: "Home",
-    icon: (
-      <svg {...ICON}>
-        <path d="M3 11l9-8 9 8" />
-        <path d="M5 10v10h14V10" />
-      </svg>
-    ),
-  },
   {
     href: "/chats",
     label: "Chats",
@@ -52,25 +42,6 @@ const TABS: Tab[] = [
     ),
   },
   {
-    href: "/events",
-    label: "Events",
-    icon: (
-      <svg {...ICON}>
-        <rect x="3" y="5" width="18" height="16" rx="2" />
-        <path d="M3 10h18M8 3v4M16 3v4" />
-      </svg>
-    ),
-  },
-  {
-    href: "/standings",
-    label: "Standings",
-    icon: (
-      <svg {...ICON}>
-        <path d="M4 20V10M12 20V4M20 20v-7" />
-      </svg>
-    ),
-  },
-  {
     href: "/drill",
     label: "Drill",
     icon: (
@@ -80,10 +51,19 @@ const TABS: Tab[] = [
       </svg>
     ),
   },
+  {
+    href: "/proxy",
+    label: "Proxy",
+    icon: (
+      <svg {...ICON}>
+        <circle cx="8" cy="7" r="3" />
+        <path d="M2.5 19a5.5 5.5 0 0 1 9.5-3.8" />
+        <path d="M14 17h7M18 14l3 3-3 3" />
+      </svg>
+    ),
+  },
 ];
 
-// Owner-only. This only hides the tab; the /send layout gate and the
-// Firestore rules are the real protection.
 const SEND_TAB: Tab = {
   href: "/send",
   label: "Send",
@@ -105,7 +85,7 @@ export default function Nav({ name }: { name: string }) {
   }
 
   const isActive = (href: string) => pathname === href || pathname.startsWith(href + "/");
-  const tabs = getSession()?.id === "chase" ? [...TABS, SEND_TAB] : TABS;
+  const tabs = [...TABS, SEND_TAB];
 
   return (
     <>
@@ -139,7 +119,7 @@ export default function Nav({ name }: { name: string }) {
 
       {/* Bottom bar, mobile */}
       <nav className="fixed inset-x-0 bottom-0 z-20 border-t border-border bg-surface pb-[env(safe-area-inset-bottom)] md:hidden">
-        <div className={`grid h-14 ${tabs.length === 7 ? "grid-cols-7" : "grid-cols-6"}`}>
+        <div className={`grid h-14 grid-cols-5`}>
           {tabs.map((t) => (
             <Link
               key={t.href}

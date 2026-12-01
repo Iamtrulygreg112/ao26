@@ -3,7 +3,6 @@
 import { useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { useSession } from "@/lib/useSession";
-import { DataProvider } from "@/lib/data";
 import { OWNER_ID } from "@/lib/config";
 import ReadMeterLine from "@/components/ReadMeterLine";
 import Nav from "@/components/Nav";
@@ -24,7 +23,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
     <>
       <Nav name={session.name} />
       <main className="mx-auto w-full max-w-2xl px-4 pb-24 pt-6 md:pt-8">
-        <DataProvider fallback={<p className="pt-16 text-center text-muted">Loading…</p>}>{children}</DataProvider>
+        {children}
         {session.id === OWNER_ID && <ReadMeterLine />}
       </main>
     </>
